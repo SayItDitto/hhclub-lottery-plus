@@ -1,5 +1,12 @@
 # HHCLUB 自动抽奖 · PLUS
 
+[![安装](https://img.shields.io/badge/Tampermonkey-直接安装-2f6feb)](https://raw.githubusercontent.com/jayceoncynical/hhclub-lottery-plus/main/hhclub-lottery-plus.user.js)
+[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+
+装了 Tampermonkey 后点上面的按钮即可安装；也可以在 greasyfork 上安装（同一份代码，从本仓库自动同步）。
+
+脚本本体：[`hhclub-lottery-plus.user.js`](hhclub-lottery-plus.user.js)
+
 hhanclub 抽奖页的自动抽奖脚本，**二次开发版本**。在原版「自动点、自动停」的基础上，重做了控制面板、记账逻辑与异常处理：余额自动回站点校准、限流自动退避、盈亏与奖品分布一眼可见，抽奖站内信可自动清理，手机上也能正常用。
 
 只在 `https://hhanclub.net/lucky.php` 生效，不上传任何数据，全部统计存在浏览器本地。

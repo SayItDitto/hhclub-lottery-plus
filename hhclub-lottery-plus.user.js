@@ -9,7 +9,12 @@
 // @icon         https://img.remit.ee/api/file/BQACAgUAAyEGAASHRsPbAAKEE2ie35c8Z7uFMM3o7kGs8JLlxdoAA-EZAAKUwPlULub89nlMf6Y2BA.ico
 // @run-at       document-idle
 // @license      MIT
+// @homepageURL  https://github.com/jayceoncynical/hhclub-lottery-plus
+// @supportURL   https://github.com/jayceoncynical/hhclub-lottery-plus/issues
 // ==/UserScript==
+
+// 不写 @downloadURL / @updateURL —— greasyfork 发布时会自动注入它自己的那一对，
+// 手写一份指向 GitHub 的会和它打架，更新源就不确定了。
 
 /*
  * HHCLUB 自动抽奖 · PLUS —— 二次开发版本
