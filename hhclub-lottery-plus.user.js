@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.2
+// @version      2.2.1
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
@@ -10,7 +10,7 @@
 // @run-at       document-idle
 // @license      MIT
 // @homepageURL  https://github.com/jayceoncynical/hhclub-lottery-plus
-// @supportURL   https://github.com/jayceoncynical/hhclub-lottery-plus/issues
+// @supportURL   https://greasyfork.org/zh-CN/scripts/592051/feedback
 // ==/UserScript==
 
 // 不写 @downloadURL / @updateURL —— greasyfork 发布时会自动注入它自己的那一对，
@@ -1444,7 +1444,7 @@
         updateProgress();
         setInterval(() => { if (!running) updateBalanceDisplay(); }, 10000);
 
-        addLog('v2.2 已就绪', 'success');
+        addLog('v2.2.1 已就绪', 'success');
 
         // 等级查得到就以站点为准，查不到（改版/断网）保留手动标记
         detectVipOrAbove().then(v => {
