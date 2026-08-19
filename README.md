@@ -1,11 +1,13 @@
 # HHCLUB 自动抽奖 · PLUS
 
-[![安装](https://img.shields.io/badge/Tampermonkey-直接安装-2f6feb)](https://raw.githubusercontent.com/jayceoncynical/hhclub-lottery-plus/main/hhclub-lottery-plus.user.js)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-安装-670000)](https://greasyfork.org/zh-CN/scripts/592051)
+[![GitHub](https://img.shields.io/badge/GitHub-源码-2f6feb)](https://github.com/jayceoncynical/hhclub-lottery-plus)
+[![License](https://img.shields.io/badge/License-MIT-green)](https://github.com/jayceoncynical/hhclub-lottery-plus/blob/main/LICENSE)
 
-装了 Tampermonkey 后点上面的按钮即可安装；也可以在 greasyfork 上安装（同一份代码，从本仓库自动同步）。
+先装 [Tampermonkey](https://www.tampermonkey.net/)，再从任一处安装（同一份代码，greasyfork 从 GitHub 自动同步）：
 
-脚本本体：[`hhclub-lottery-plus.user.js`](hhclub-lottery-plus.user.js)
+- **Greasy Fork**：<https://greasyfork.org/zh-CN/scripts/592051>
+- **GitHub**：<https://github.com/jayceoncynical/hhclub-lottery-plus>
 
 hhanclub 抽奖页的自动抽奖脚本，**二次开发版本**。在原版「自动点、自动停」的基础上，重做了控制面板、记账逻辑与异常处理：余额自动回站点校准、限流自动退避、盈亏与奖品分布一眼可见，抽奖站内信可自动清理，手机上也能正常用。
 
