@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.2.1
-// @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，移动端可用。
+// @version      2.3.0
+// @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
 // @grant        none
@@ -64,6 +64,9 @@
     // 官方规则：已是 VIP 或以上等级时中到 VIP，改为奖励憨豆。
     // 金额站点明文印在抽奖页规则里，读不到才用这个兜底 —— 写死的话站点一改就记错账
     const VIP_BONUS_FALLBACK = 1000000;
+    // 分享图上单独拎出来炫的「大奖」：VIP，以及大额憨豆（780,000 那档）。
+    // ponytail: 写阈值不写 780000 —— 站点调过奖池数字，写死会漏，十万以上就够稀有了
+    const JACKPOT_MIN_BEANS = 100000;
     const VIP_KEY = 'hhanclub_lottery_hasvip';
     const VIP_EXP_KEY = 'hhanclub_lottery_vipexp';
 
@@ -365,6 +368,9 @@
 .hlt-pz .b i{display:block;height:100%;background:var(--p-accent);border-radius:3px;opacity:.75}
 .hlt-pz .c{width:26px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
 .hlt-pz .p{width:44px;flex:none;text-align:right;font-variant-numeric:tabular-nums;color:var(--p-muted)}
+/* 大奖（VIP / 大额憨豆）金色一行，和分享图上的横幅同色 */
+.hlt-pz.hot .n,.hlt-pz.hot .c,.hlt-pz.hot .p{color:var(--p-warn);font-weight:600}
+.hlt-pz.hot .b i{background:var(--p-warn);opacity:1}
 
 #hlt-log{margin-top:12px;padding-top:10px;border-top:1px solid var(--p-line);display:none;
     max-height:132px;overflow-y:auto}
@@ -404,6 +410,18 @@
     #hlt-ctl input,#hlt-ctl select{font-size:16px}  /* <16px 会触发移动端输入自动放大 */
     #hlt-log{max-height:160px}
 }
+
+/* 分享弹层：面板自己 overflow:auto，全屏遮罩放里面会被裁掉，只能挂 body */
+#hlt-share-mask{position:fixed;inset:0;z-index:2147483100;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(0,0,0,.62);
+    font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+#hlt-share-mask img{max-width:min(420px,88vw);max-height:70vh;border-radius:12px;
+    box-shadow:0 16px 48px rgba(0,0,0,.5);display:block}
+#hlt-share-mask .btns{display:flex;gap:8px}
+#hlt-share-mask button{font:inherit;font-weight:600;cursor:pointer;border:none;border-radius:8px;
+    padding:9px 16px;background:#fff;color:#16181d}
+#hlt-share-mask button.k{background:#2f6feb;color:#fff}
+#hlt-share-mask .tip{color:rgba(255,255,255,.72);font-size:11px}
 `;
 
     const PANEL_HTML = `
@@ -481,6 +499,7 @@
 
     <div id="hlt-foot">
         <button id="hlt-reset" class="hlt-ico" title="重置本次数据">↺</button>
+        <button id="hlt-share" class="hlt-ico" title="把当前视图（本次/总计）生成一张战绩图">📷</button>
         <button id="hlt-export" class="hlt-ico" title="导出统计 JSON">↓</button>
         <button id="hlt-import" class="hlt-ico" title="导入统计 JSON（与现有数据合并）">↑</button>
         <input type="file" id="hlt-file" accept="application/json,.json" hidden>
@@ -509,7 +528,7 @@
         el.panel = panel;
         for (const id of ['head', 'dot', 'dot-pill', 'fold', 'balance', 'cost', 'max', 'ring-n', 'ring-d',
             'bar', 'round', 'eta', 'interval', 'stop-mode', 'stop-value', 'stop-unit', 'run', 'seg', 'detail-btn', 'detail',
-            'm-count', 'm-cost', 'm-profit', 'm-rate', 'prizes', 'vip-on', 'vip-date', 'log', 'log-btn', 'reset', 'export', 'clear',
+            'm-count', 'm-cost', 'm-profit', 'm-rate', 'prizes', 'vip-on', 'vip-date', 'log', 'log-btn', 'reset', 'export', 'clear', 'share',
             'pill', 'pill-progress', 'pill-profit', 'import', 'file', 'mail-auto', 'mail-purge']) {
             el[id] = panel.querySelector('#hlt-' + id);
         }
@@ -786,22 +805,28 @@
         node.classList.toggle('neg', !!negative);
     }
 
-    function updatePrizeList(d) {
-        const list = el.detail;
-        list.textContent = '';
-
-        // 按简名聚合：同一奖品的不同文案（"魔力 1000" / "恭喜获得 1000 憨豆"）要并成一行，
-        // 否则简名化之后会出现两行一模一样的标签
+    // 按简名聚合：同一奖品的不同文案（"魔力 1000" / "恭喜获得 1000 憨豆"）要并成一行，
+    // 否则简名化之后会出现两行一模一样的标签。分享卡片用的是同一份聚合结果
+    function groupPrizes(d) {
         const grouped = new Map();
         for (const [raw, count] of Object.entries(d.prizeStats)) {
             const p = parsePrizeText(raw);
             const label = p.type === 'unknown' ? raw : `${p.name} ${p.value}${p.unit}`;
-            const g = grouped.get(label) || { count: 0, raw: [] };
+            const g = grouped.get(label) || { count: 0, raw: [], type: p.type, name: p.name, value: p.value, unit: p.unit };
             g.count += count;
             g.raw.push(raw);
             grouped.set(label, g);
         }
-        const entries = [...grouped].sort((a, b) => b[1].count - a[1].count);
+        return [...grouped].sort((a, b) => b[1].count - a[1].count);
+    }
+
+    const isJackpot = (g) => g.type === 'vip' || (g.type === 'beans' && g.value >= JACKPOT_MIN_BEANS);
+
+    function updatePrizeList(d) {
+        const list = el.detail;
+        list.textContent = '';
+
+        const entries = groupPrizes(d);
         if (!entries.length) {
             const empty = document.createElement('div');
             empty.style.cssText = 'text-align:center;color:var(--p-muted);font-size:11px;padding:8px';
@@ -811,9 +836,10 @@
         }
         // 条长 = 该奖品次数 / 已抽总次数，读出来就是真实占比
         const total = Math.max(1, d.lotteryCount);
-        for (const [label, { count, raw }] of entries) {
+        for (const [label, g] of entries) {
+            const { count, raw } = g;
             const row = document.createElement('div');
-            row.className = 'hlt-pz';
+            row.className = isJackpot(g) ? 'hlt-pz hot' : 'hlt-pz';
             const name = document.createElement('span');
             name.className = 'n';
             // 简名（"憨豆 500"）比原始文案（"恭喜获得 500 憨豆"）短，窄列里放得下
@@ -1077,6 +1103,168 @@
         totalStats = loadStatsData();
         updateDisplay();
         addLog('历史数据已清空', 'success');
+    }
+
+    // ---------- 战绩分享图 ----------
+    // ponytail: 手搓 canvas，不引 html2canvas —— @grant none 下外链库随时可能被站点 CSP 挡，
+    // 而且直接拍面板会把按钮、输入框、日志一起拍进去，拿去群里发不好看。
+    function buildShareCanvas() {
+        const dark = matchMedia('(prefers-color-scheme:dark)').matches;
+        const C = dark
+            ? { bg: '#1c1e22', card: '#26292f', fg: '#eceef1', muted: '#9aa1ab', line: '#33373e',
+                up: '#4ec97f', down: '#ff7b85', accent: '#5b8dff', track: '#33373e' }
+            : { bg: '#ffffff', card: '#f4f5f7', fg: '#16181d', muted: '#8a9099', line: '#e9ebef',
+                up: '#1f9d55', down: '#d64550', accent: '#2f6feb', track: '#e4e7ec' };
+
+        const gold = dark ? '#e0b050' : '#b57614';
+        const goldSoft = dark ? 'rgba(224,176,80,.14)' : 'rgba(181,118,20,.10)';
+
+        const d = viewData();
+        const all = groupPrizes(d);
+        // 大奖单拎出来：中了才占版面，中几个显示几个，没中就当没这块
+        const jackpots = all.filter(([, g]) => isJackpot(g));
+        const rows = all.slice(0, 8);   // 再多一屏就塞不下了，反正长尾也没人看
+        for (const j of jackpots) if (!rows.includes(j)) rows.push(j);   // 大奖次数少，别被长尾挤掉
+        const W = 460, P = 22;
+        const jackH = jackpots.length ? 12 + jackpots.length * 40 : 0;
+        const H = 266 + jackH + (rows.length ? 30 + rows.length * 24 : 0);
+
+        const cv = document.createElement('canvas');
+        cv.width = W * 2; cv.height = H * 2;      // 固定 2x，换设备出图一致
+        const c = cv.getContext('2d');
+        c.scale(2, 2);
+
+        const F = (w, px) => `${w} ${px}px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif`;
+        const text = (str, x, y, font, color, align) => {
+            c.font = font; c.fillStyle = color; c.textAlign = align || 'left';
+            c.fillText(str, x, y);
+        };
+
+        c.fillStyle = C.bg; c.fillRect(0, 0, W, H);
+
+        let y = 34;
+        text('HHCLUB 自动抽奖 · PLUS', P, y, F(600, 15), C.fg);
+        text(new Date().toLocaleDateString('zh-CN'), W - P, y, F(400, 11), C.muted, 'right');
+        y += 14;
+        c.fillStyle = C.line; c.fillRect(P, y, W - P * 2, 1);
+
+        // 主视觉给盈亏
+        const profit = d.beansWon - d.cost;
+        y += 30;
+        text(viewMode === 'total' ? '总计战绩' : '本次战绩', W / 2, y, F(600, 12), C.muted, 'center');
+        y += 52;
+        text(d.lotteryCount ? fmtSigned(profit) : '—', W / 2, y, F(700, 46),
+            profit >= 0 ? C.up : C.down, 'center');
+        y += 24;
+        text(d.cost > 0 ? `盈亏率 ${(profit / d.cost * 100).toFixed(1).replace('-', '−')}%` : '还没开抽',
+            W / 2, y, F(500, 12), C.muted, 'center');
+
+        // 大奖横幅：金底 + 中奖次数，紧跟在盈亏下面，一眼就能看见
+        if (jackpots.length) {
+            y += 18;
+            for (const [label, g] of jackpots) {
+                const count = g.count;
+                // 780000 这种大数要千分位，label 里的是裸数字，横幅上重新拼一遍
+                const nice = g.type === 'unknown' ? label : `${g.name} ${fmtQty(g.value)}${g.unit}`;
+                c.fillStyle = goldSoft;
+                c.beginPath(); c.roundRect(P, y, W - P * 2, 34, 9); c.fill();
+                text('🏆  ' + nice, P + 13, y + 22, F(700, 14), gold);
+                text('×' + count, W - P - 13, y + 22, F(700, 14), gold, 'right');
+                y += 40;
+            }
+            y -= 6;
+        }
+
+        y += 22;
+        c.fillStyle = C.card;
+        c.beginPath(); c.roundRect(P, y, W - P * 2, 52, 10); c.fill();
+        const cw = (W - P * 2) / 3;
+        [['已抽', d.lotteryCount ? fmt(d.lotteryCount) + ' 次' : '—'],
+         ['消耗憨豆', d.lotteryCount ? fmt(d.cost) : '—'],
+         ['获得憨豆', d.lotteryCount ? fmt(d.beansWon) : '—']].forEach(([label, value], i) => {
+            const x = P + cw * i + cw / 2;
+            text(label, x, y + 20, F(400, 11), C.muted, 'center');
+            text(value, x, y + 40, F(600, 15), C.fg, 'center');
+        });
+        y += 52;
+
+        if (rows.length) {
+            y += 22;
+            text('奖品分布', P, y, F(600, 12), C.fg);
+            y += 8;
+            const total = Math.max(1, d.lotteryCount);
+            const barX = P + 190, barW = W - P - 46 - barX;
+            for (const [label, g] of rows) {
+                const count = g.count;
+                const ratio = count / total;
+                const hot = isJackpot(g);   // 分布里也跟着变金色，和上面的横幅对得上
+                c.font = F(hot ? 700 : 400, 12);
+                let name = label;
+                while (c.measureText(name).width > 140 && name.length > 1) name = name.slice(0, -1);
+                text(name === label ? name : name + '…', P, y + 16, F(hot ? 700 : 400, 12), hot ? gold : C.fg);
+                text(String(count), P + 180, y + 16, F(400, 12), hot ? gold : C.muted, 'right');
+                c.fillStyle = C.track;
+                c.beginPath(); c.roundRect(barX, y + 8, barW, 6, 3); c.fill();
+                c.fillStyle = hot ? gold : C.accent;
+                // 至少 3px：千分之几的奖品也要看得见一条，不然那行像是没中过
+                c.beginPath(); c.roundRect(barX, y + 8, Math.max(3, barW * ratio), 6, 3); c.fill();
+                text((ratio * 100).toFixed(2) + '%', W - P, y + 16, F(400, 11), hot ? gold : C.muted, 'right');
+                y += 24;
+            }
+        }
+
+        y += 26;
+        text('greasyfork 搜「HHCLUB 自动抽奖 · PLUS」', W / 2, y, F(400, 10), C.muted, 'center');
+        return cv;
+    }
+
+    function shareCard() {
+        buildShareCanvas().toBlob((blob) => {
+            const url = URL.createObjectURL(blob);
+            const mask = document.createElement('div');
+            mask.id = 'hlt-share-mask';
+            const close = () => { URL.revokeObjectURL(url); mask.remove(); };
+
+            const img = new Image();
+            img.src = url;
+            const btns = document.createElement('div');
+            btns.className = 'btns';
+            const add = (label, primary, fn) => {
+                const b = document.createElement('button');
+                b.textContent = label;
+                if (primary) b.className = 'k';
+                b.addEventListener('click', fn);
+                btns.appendChild(b);
+            };
+
+            // 群里炫耀的主路径是粘贴，能复制就优先给复制
+            if (navigator.clipboard?.write && window.ClipboardItem) {
+                add('复制图片', true, async (e) => {
+                    try {
+                        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                        e.currentTarget.textContent = '已复制 ✓';
+                    } catch (_) {
+                        e.currentTarget.textContent = '复制失败，请保存';
+                    }
+                });
+            }
+            add('保存图片', false, () => {
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `hhclub-lottery-${new Date().toISOString().slice(0, 10)}.png`;
+                a.click();
+            });
+            add('关闭', false, close);
+
+            const tip = document.createElement('div');
+            tip.className = 'tip';
+            tip.textContent = '手机长按图片即可保存或直接分享';
+
+            mask.append(img, btns, tip);
+            mask.addEventListener('click', (e) => { if (e.target === mask) close(); });
+            document.body.appendChild(mask);
+            addLog(`已生成${viewMode === 'total' ? '总计' : '本次'}战绩图`, 'success');
+        }, 'image/png');
     }
 
     function exportData() {
@@ -1398,6 +1586,7 @@
             if (mailAuto) autoSweepMail();   // 勾上就先清一次，别等到下次校准
         });
         el['mail-purge'].addEventListener('click', purgeMailbox);
+        el.share.addEventListener('click', shareCard);
         el.seg.addEventListener('click', (e) => {
             const btn = e.target.closest('button');
             if (!btn) return;
@@ -1501,6 +1690,14 @@
         eq(mg.totalPrizeStats['憨豆 500'], 3, '同名奖品合并');
         eq(mg.totalPrizeStats['VIP 7天'], 1, '新奖品带入');
         eq(mA.totalLotteryCount, 2, '合并不改原对象');
+
+        // 奖品聚合：分享卡片和详细列表共用，同奖品的不同文案必须并成一行
+        const gp = groupPrizes({ lotteryCount: 4, prizeStats: { '恭喜获得 500 憨豆': 2, '憨豆 500': 1, '谢谢参与': 1 } });
+        eq(gp.length, 2, '同一奖品的两种文案合并');
+        eq(gp[0][1].count, 3, '合并后次数相加且排在最前');
+        // 大奖判定：VIP 和大额憨豆要拎出来，普通小奖不能误判成大奖
+        const jp = groupPrizes({ prizeStats: { 'VIP 7 Day(s)': 1, '780000 憨豆': 2, '恭喜获得 500 憨豆': 9, '谢谢参与': 3 } });
+        eq(jp.filter(([, g]) => isJackpot(g)).map(([l]) => l).sort().join('|'), 'VIP 7天|憨豆 780000', '只命中 VIP 与大额憨豆');
 
         // 停止条件
         const ctx = (o) => ({ done: 0, balance: 100000, singleCost: 2000, ...o });
