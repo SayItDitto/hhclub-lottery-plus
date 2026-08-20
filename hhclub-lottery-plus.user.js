@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.3.0
+// @version      2.3.1
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
@@ -44,7 +44,6 @@
     // 限流和接口异常分开计数：混在一起时几次限流叠一次网络抖动就会凑够阈值被误判成接口坏了
     const MAX_RATE_LIMIT_RETRIES = 12;
     const REQUEST_TIMEOUT_MS = 15000;
-    const JITTER_RATIO = 0.15;       // 间隔抖动，避免固定频率的请求特征
     const CALIBRATE_EVERY = 25;      // 每多少抽回服务端校准一次余额
 
     // ---------- 站内信清理 ----------
@@ -1019,14 +1018,12 @@
         while (running) {
             await performSingleLottery();
             if (!running) break;
-            await new Promise(r => { lotteryTimer = setTimeout(r, nextDelay()); });
+            await new Promise(r => { lotteryTimer = setTimeout(r, dynamicInterval); });
         }
     }
 
-    // 抖动：固定 7.0s 一发的节奏太像机器，±15% 打散
-    const nextDelay = () =>
-        Math.max(1000, Math.round(dynamicInterval * (1 + (Math.random() * 2 - 1) * JITTER_RATIO)));
-
+    // 下限 3 秒：再快会被服务端判成重复点击。曾经在这上面叠过 ±15% 抖动，
+    // 结果填 3 秒会被晃到 2.55 秒，正好踩中那条线，已去掉
     const readInterval = () =>
         Math.max(MIN_INTERVAL, parseInt(el.interval.value, 10) || 7) * 1000;
 
@@ -1729,16 +1726,15 @@
         eq(readPageCount(box), 3, '页数取翻页下拉框的 option 数');
         eq(readPageCount(html('<p>只有一页时站点不渲染下拉框</p>')), 0, '读不到页数返回 0，交给长度兜底');
 
-        // 抖动只能在 ±JITTER_RATIO 内晃，不能把间隔晃到低于服务端判重复点击的下限
-        const saved = dynamicInterval;
-        dynamicInterval = 7000;
-        for (let i = 0; i < 200; i++) {
-            const d = nextDelay();
-            eq(d >= 7000 * (1 - JITTER_RATIO) - 1 && d <= 7000 * (1 + JITTER_RATIO) + 1, true, `抖动落在 ±15% 内（${d}）`);
-        }
-        dynamicInterval = 1000;
-        eq(nextDelay() >= 1000, true, '抖动有 1 秒下限');
-        dynamicInterval = saved;
+        // 间隔下限：低于 MIN_INTERVAL 秒会被服务端判重复点击，输入多小都得抬回来
+        const savedIv = el.interval.value;
+        el.interval.value = '1';
+        eq(readInterval(), MIN_INTERVAL * 1000, '低于下限的间隔抬回 3 秒');
+        el.interval.value = '';
+        eq(readInterval(), 7000, '空值回落到 7 秒');
+        el.interval.value = '10';
+        eq(readInterval(), 10000, '正常值原样使用');
+        el.interval.value = savedIv;
 
         console.log('✅ __hltSelfTest 全部通过');
         return true;
