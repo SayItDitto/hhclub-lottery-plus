@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.3.1
+// @version      2.3.2
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
@@ -44,6 +44,7 @@
     // 限流和接口异常分开计数：混在一起时几次限流叠一次网络抖动就会凑够阈值被误判成接口坏了
     const MAX_RATE_LIMIT_RETRIES = 12;
     const REQUEST_TIMEOUT_MS = 15000;
+    const JITTER_RATIO = 0.15;       // 间隔抖动，只往上抖，见 nextDelay()
     const CALIBRATE_EVERY = 25;      // 每多少抽回服务端校准一次余额
 
     // ---------- 站内信清理 ----------
@@ -1018,12 +1019,16 @@
         while (running) {
             await performSingleLottery();
             if (!running) break;
-            await new Promise(r => { lotteryTimer = setTimeout(r, dynamicInterval); });
+            await new Promise(r => { lotteryTimer = setTimeout(r, nextDelay()); });
         }
     }
 
-    // 下限 3 秒：再快会被服务端判成重复点击。曾经在这上面叠过 ±15% 抖动，
-    // 结果填 3 秒会被晃到 2.55 秒，正好踩中那条线，已去掉
+    // 单向抖动：固定 7.000s 一发的节奏在服务端日志里方差为零，一眼是机器；
+    // 但双向抖会把填 3 秒的人晃到 2.55 秒，踩中重复点击判定。所以只往上抖 0~15%，
+    // 有噪声，又永远不低于用户填的值
+    const nextDelay = () => Math.round(dynamicInterval * (1 + Math.random() * JITTER_RATIO));
+
+    // 下限 3 秒：再快会被服务端判成重复点击
     const readInterval = () =>
         Math.max(MIN_INTERVAL, parseInt(el.interval.value, 10) || 7) * 1000;
 
@@ -1725,6 +1730,15 @@
         eq(parseMailboxPage(box).filter(isLotteryMail).length, 2, '种子被删除 / 憨豆改变 不能误删');
         eq(readPageCount(box), 3, '页数取翻页下拉框的 option 数');
         eq(readPageCount(html('<p>只有一页时站点不渲染下拉框</p>')), 0, '读不到页数返回 0，交给长度兜底');
+
+        // 抖动只能往上抖 —— 往下抖会跌破服务端判重复点击的下限，这正是它当初被删掉的原因
+        const savedDyn = dynamicInterval;
+        dynamicInterval = 3000;
+        for (let i = 0; i < 200; i++) {
+            const d = nextDelay();
+            eq(d >= 3000 && d <= 3000 * (1 + JITTER_RATIO) + 1, true, `抖动落在 +0~15% 内（${d}）`);
+        }
+        dynamicInterval = savedDyn;
 
         // 间隔下限：低于 MIN_INTERVAL 秒会被服务端判重复点击，输入多小都得抬回来
         const savedIv = el.interval.value;
