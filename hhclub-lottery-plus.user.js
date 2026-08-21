@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.4.1
+// @version      2.5.0
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、到点截止、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
@@ -79,12 +79,13 @@
         totalVipDays: 0,
         totalMakeupCards: 0,
         totalUploadGB: 0,
-        totalPrizeStats: {}
+        totalPrizeStats: {},
+        totalJackpotAt: {}     // 简名 -> 每次中奖时刻（ms 升序），分享图横幅逐条列出
     };
 
     const emptyCurrent = () => ({
         lotteryCount: 0, cost: 0, beansWon: 0, invites: 0, rainbowDays: 0,
-        vipDays: 0, makeupCards: 0, uploadGB: 0, prizeStats: {}
+        vipDays: 0, makeupCards: 0, uploadGB: 0, prizeStats: {}, jackpotAt: {}
     });
 
 
@@ -129,20 +130,40 @@
         }
     }
 
+    // 合并默认值，避免旧版本缺字段导致 undefined + n = NaN。
+    // 两个 map 必须新建：展开 DEFAULT_TOTAL 只是浅拷贝，直接用会把统计写进默认值本身，
+    // 清空历史后再 load 又把它端回来
+    // 时刻表来自 localStorage / 导入文件，形状不可信：只留数字，2.5.0 中间态存的单个数字也认
+    const toTimes = (v) => Array.isArray(v) ? v.filter((n) => typeof n === 'number')
+        : typeof v === 'number' ? [v] : [];
+    const normJackpotAt = (m) => Object.fromEntries(
+        Object.entries(m || {}).map(([label, v]) => [label, toTimes(v).sort((x, y) => x - y)]));
+
+    const withDefaults = (t) => ({
+        ...DEFAULT_TOTAL, ...t,
+        totalPrizeStats: { ...(t && t.totalPrizeStats) },
+        totalJackpotAt: normJackpotAt(t && t.totalJackpotAt)
+    });
+
     function loadStatsData() {
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
-            // 合并默认值，避免旧版本缺字段导致 undefined + n = NaN
-            if (raw) return { ...DEFAULT_TOTAL, ...JSON.parse(raw) };
+            if (raw) return withDefaults(JSON.parse(raw));
         } catch (error) {
             console.error('加载数据失败:', error);
         }
-        return { ...DEFAULT_TOTAL };
+        return withDefaults();
     }
 
     // 本地日期（不用 toISOString —— 那是 UTC，东八区会差一天）
     const localISO = (d = new Date()) =>
         `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    // 大奖中奖时刻，分享图上精确到分钟就够："08-21 17:20"
+    const fmtWhen = (ts) => {
+        const t = new Date(ts), p2 = (n) => String(n).padStart(2, '0');
+        return `${p2(t.getMonth() + 1)}-${p2(t.getDate())} ${p2(t.getHours())}:${p2(t.getMinutes())}`;
+    };
 
     function setHasVip(v) {
         hasVip = v;
@@ -715,6 +736,9 @@
         return { type: 'unknown', name: prizeText, value: 0, unit: '' };
     }
 
+    // 简名标签："恭喜获得 500 憨豆" → "憨豆 500"。聚合、分布、大奖时间三处必须同一份 key
+    const prizeLabel = (p, raw) => p.type === 'unknown' ? raw : `${p.name} ${p.value}${p.unit}`;
+
     // ---------- 统计 ----------
     // vip 不走这里 —— 官方对它有特殊规则（已是 VIP 则折算憨豆），见 creditPrize()
     const FIELD_MAP = {
@@ -764,7 +788,14 @@
         totalStats.totalLotteryCount++;
         if (liveBalance !== null) liveBalance -= singleCost;
 
-        creditPrize(parsePrizeText(prizeText));
+        const prize = parsePrizeText(prizeText);
+        creditPrize(prize);
+        // 大奖每中一次就记一个时刻，分享图横幅逐条列出
+        if (isJackpot(prize)) {
+            const label = prizeLabel(prize, prizeText);
+            const at = Date.now();
+            for (const m of [currentStats.jackpotAt, totalStats.totalJackpotAt]) (m[label] || (m[label] = [])).push(at);
+        }
 
         currentStats.prizeStats[prizeText] = (currentStats.prizeStats[prizeText] || 0) + 1;
         totalStats.totalPrizeStats[prizeText] = (totalStats.totalPrizeStats[prizeText] || 0) + 1;
@@ -780,7 +811,7 @@
         beansWon: totalStats.totalBeansWon, invites: totalStats.totalInvites,
         rainbowDays: totalStats.totalRainbowDays, vipDays: totalStats.totalVipDays,
         makeupCards: totalStats.totalMakeupCards, uploadGB: totalStats.totalUploadGB,
-        prizeStats: totalStats.totalPrizeStats
+        prizeStats: totalStats.totalPrizeStats, jackpotAt: totalStats.totalJackpotAt
     } : currentStats;
 
     function updateDisplay() {
@@ -819,7 +850,7 @@
         const grouped = new Map();
         for (const [raw, count] of Object.entries(d.prizeStats)) {
             const p = parsePrizeText(raw);
-            const label = p.type === 'unknown' ? raw : `${p.name} ${p.value}${p.unit}`;
+            const label = prizeLabel(p, raw);
             const g = grouped.get(label) || { count: 0, raw: [], type: p.type, name: p.name, value: p.value, unit: p.unit };
             g.count += count;
             g.raw.push(raw);
@@ -1162,15 +1193,34 @@
         const rows = all.slice(0, 8);   // 再多一屏就塞不下了，反正长尾也没人看
         for (const j of jackpots) if (!rows.includes(j)) rows.push(j);   // 大奖次数少，别被长尾挤掉
         const W = 460, P = 22;
-        const jackH = jackpots.length ? 12 + jackpots.length * 40 : 0;
-        const H = 266 + jackH + (rows.length ? 30 + rows.length * 24 : 0);
 
         const cv = document.createElement('canvas');
-        cv.width = W * 2; cv.height = H * 2;      // 固定 2x，换设备出图一致
         const c = cv.getContext('2d');
-        c.scale(2, 2);
-
         const F = (w, px) => `${w} ${px}px -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif`;
+
+        // 大奖每中一次就列一个时刻，一行排不下就折行 —— 行数要先量出来，图高才定得下
+        const JACK_MAX = 12;   // 中到手软的话只列最近这些，不然横幅能顶穿整张图
+        const jackTimeLines = jackpots.map(([label]) => {
+            const list = d.jackpotAt && d.jackpotAt[label];
+            if (!list || !list.length) return null;   // 2.5 之前中的大奖没记过时刻
+            const shown = list.slice(-JACK_MAX).map(fmtWhen);
+            if (list.length > JACK_MAX) shown[0] = '… ' + shown[0];
+            c.font = F(400, 11);
+            const maxW = W - P * 2 - 26;
+            const lines = [];
+            for (const t of shown) {
+                const merged = lines.length ? lines[lines.length - 1] + '   ·   ' + t : '';
+                if (lines.length && c.measureText(merged).width <= maxW) lines[lines.length - 1] = merged;
+                else lines.push(t);
+            }
+            return lines;
+        });
+        const jackRowH = (lines) => 44 + ((lines || [0]).length - 1) * 15;
+        const jackH = jackpots.length ? 12 + jackTimeLines.reduce((sum, l) => sum + jackRowH(l) + 6, 0) : 0;
+        const H = 266 + jackH + (rows.length ? 30 + rows.length * 24 : 0);
+
+        cv.width = W * 2; cv.height = H * 2;      // 固定 2x，换设备出图一致
+        c.scale(2, 2);
         const text = (str, x, y, font, color, align) => {
             c.font = font; c.fillStyle = color; c.textAlign = align || 'left';
             c.fillText(str, x, y);
@@ -1198,16 +1248,20 @@
         // 大奖横幅：金底 + 中奖次数，紧跟在盈亏下面，一眼就能看见
         if (jackpots.length) {
             y += 18;
-            for (const [label, g] of jackpots) {
-                const count = g.count;
+            jackpots.forEach(([label, g], i) => {
                 // 780000 这种大数要千分位，label 里的是裸数字，横幅上重新拼一遍
                 const nice = g.type === 'unknown' ? label : `${g.name} ${fmtQty(g.value)}${g.unit}`;
+                const lines = jackTimeLines[i];
+                const h = jackRowH(lines);
                 c.fillStyle = goldSoft;
-                c.beginPath(); c.roundRect(P, y, W - P * 2, 34, 9); c.fill();
-                text('🏆  ' + nice, P + 13, y + 22, F(700, 14), gold);
-                text('×' + count, W - P - 13, y + 22, F(700, 14), gold, 'right');
-                y += 40;
-            }
+                c.beginPath(); c.roundRect(P, y, W - P * 2, h, 9); c.fill();
+                text('🏆  ' + nice, P + 13, y + 20, F(700, 14), gold);
+                text('×' + g.count, W - P - 13, y + 20, F(700, 14), gold, 'right');
+                // 旧数据没记过时刻，那行就直说，别留一片空白让人以为掉字了
+                (lines || ['中奖时间未记录']).forEach((line, k) =>
+                    text(line, P + 13, y + 35 + k * 15, F(400, 11), lines ? gold : C.muted));
+                y += h + 6;
+            });
             y -= 6;
         }
 
@@ -1319,7 +1373,7 @@
     function pickTotal(json) {
         const t = json && (json.total || json);
         if (!t || typeof t.totalLotteryCount !== 'number') return null;
-        return { ...DEFAULT_TOTAL, ...t };   // 补齐旧版本缺的字段，否则 undefined + n = NaN
+        return withDefaults(t);   // 补齐旧版本缺的字段，否则 undefined + n = NaN
     }
 
     // ponytail: 逐字段相加。抽奖记录没有 id，去重做不了 —— 同一份文件导入两次就是翻倍，
@@ -1327,11 +1381,17 @@
     function mergeTotals(a, b) {
         const out = { ...a };
         for (const k of Object.keys(DEFAULT_TOTAL)) {
-            if (k !== 'totalPrizeStats') out[k] = (a[k] || 0) + (b[k] || 0);
+            if (k !== 'totalPrizeStats' && k !== 'totalJackpotAt') out[k] = (a[k] || 0) + (b[k] || 0);
         }
         out.totalPrizeStats = { ...a.totalPrizeStats };
         for (const [name, n] of Object.entries(b.totalPrizeStats || {})) {
             out.totalPrizeStats[name] = (out.totalPrizeStats[name] || 0) + n;
+        }
+        // 时刻表拼起来排序；同一毫秒不可能中两次，撞上就是同一份文件导入了两遍，去重
+        out.totalJackpotAt = normJackpotAt(a.totalJackpotAt);
+        for (const [label, list] of Object.entries(b.totalJackpotAt || {})) {
+            out.totalJackpotAt[label] =
+                [...new Set([...(out.totalJackpotAt[label] || []), ...toTimes(list)])].sort((x, y) => x - y);
         }
         return out;
     }
@@ -1703,6 +1763,7 @@
         // 本地日期，不能用 toISOString（UTC 在东八区会差一天）
         eq(localISO(new Date(2026, 0, 3)), '2026-01-03', '本地日期补零');
         eq(localISO(new Date(2026, 11, 31, 23, 30)), '2026-12-31', '深夜不跨日');
+        eq(fmtWhen(new Date(2026, 7, 21, 9, 5).getTime()), '08-21 09:05', '大奖时刻补零到分钟');
         eq('2026-01-09' < '2026-01-10', true, 'ISO 日期可字符串比较');
         eq(fmtQty(15.5), '15.5', 'upload keeps decimal');      // 别把 5.5GB 舍成 6
         eq(fmtQty(13), '13', 'integer qty');
@@ -1714,6 +1775,9 @@
         eq(fmtCompact(0), '0', 'compact zero');
         eq(fmtDuration(266), '约 4 分钟', 'eta');
         eq(loadStatsData().totalUploadGB !== undefined, true, 'defaults merged');
+        // 浅拷贝坑：往一份统计里写奖品，不能影响下一次 load 出来的那份
+        loadStatsData().totalPrizeStats['污染测试'] = 1;
+        eq(loadStatsData().totalPrizeStats['污染测试'], undefined, '统计 map 每次都是新对象');
         // 导入
         eq(pickTotal({ total: { totalLotteryCount: 5 } }).totalLotteryCount, 5, '取 total 层');
         eq(pickTotal({ totalLotteryCount: 5 }).totalCost, 0, '导入补齐缺失字段');
@@ -1727,6 +1791,13 @@
         eq(mg.totalPrizeStats['憨豆 500'], 3, '同名奖品合并');
         eq(mg.totalPrizeStats['VIP 7天'], 1, '新奖品带入');
         eq(mA.totalLotteryCount, 2, '合并不改原对象');
+        const mj = mergeTotals(withDefaults({ totalJackpotAt: { 'VIP 7天': [300, 100] } }),
+                               withDefaults({ totalJackpotAt: { 'VIP 7天': [300, 500], '憨豆 780000': [200] } }));
+        eq(mj.totalJackpotAt['VIP 7天'].join(','), '100,300,500', '大奖时刻合并去重后升序');
+        eq(mj.totalJackpotAt['憨豆 780000'].join(','), '200', '只在一边的大奖时刻带入');
+        eq(toTimes('坏数据').length, 0, '时刻表形状不对就当没有');
+        eq(toTimes(1700000000000).join(','), '1700000000000', '单个时刻按一次中奖读');
+        eq(prizeLabel(parsePrizeText('恭喜获得 780000 憨豆'), '恭喜获得 780000 憨豆'), '憨豆 780000', '大奖时刻与分布用同一 key');
 
         // 奖品聚合：分享卡片和详细列表共用，同奖品的不同文案必须并成一行
         const gp = groupPrizes({ lotteryCount: 4, prizeStats: { '恭喜获得 500 憨豆': 2, '憨豆 500': 1, '谢谢参与': 1 } });
