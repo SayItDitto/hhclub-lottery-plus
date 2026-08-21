@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.4.0
+// @version      2.4.1
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、到点截止、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
@@ -44,7 +44,7 @@
     // 限流和接口异常分开计数：混在一起时几次限流叠一次网络抖动就会凑够阈值被误判成接口坏了
     const MAX_RATE_LIMIT_RETRIES = 12;
     const REQUEST_TIMEOUT_MS = 15000;
-    const JITTER_RATIO = 0.15;       // 间隔抖动，只往上抖，见 nextDelay()
+    const JITTER_RATIO = 0.15;       // 间隔抖动 ±15%，见 nextDelay()
     const CALIBRATE_EVERY = 25;      // 每多少抽回服务端校准一次余额
 
     // ---------- 站内信清理 ----------
@@ -1035,10 +1035,12 @@
         }
     }
 
-    // 单向抖动：固定 7.000s 一发的节奏在服务端日志里方差为零，一眼是机器；
-    // 但双向抖会把填 3 秒的人晃到 2.55 秒，踩中重复点击判定。所以只往上抖 0~15%，
-    // 有噪声，又永远不低于用户填的值
-    const nextDelay = () => Math.round(dynamicInterval * (1 + Math.random() * JITTER_RATIO));
+    // ±15% 双向抖动：固定 7.000s 一发的节奏在服务端日志里方差为零，一眼是机器，
+    // 有快有慢才像人手点。
+    // ponytail: 下限必须是 MIN_INTERVAL，不能是随手写的小数 —— 填 3 秒时 −15% 就是 2.55 秒，
+    // 正好踩中服务端的重复点击判定，这个坑踩过一次了
+    const nextDelay = () => Math.max(MIN_INTERVAL * 1000,
+        Math.round(dynamicInterval * (1 + (Math.random() * 2 - 1) * JITTER_RATIO)));
 
     // 等待期间会跨过截止时间的话就提前醒来，免得面板挂着"运行中"空等一个间隔
     const waitDelay = () => {
@@ -1776,13 +1778,20 @@
         eq(readPageCount(box), 3, '页数取翻页下拉框的 option 数');
         eq(readPageCount(html('<p>只有一页时站点不渲染下拉框</p>')), 0, '读不到页数返回 0，交给长度兜底');
 
-        // 抖动只能往上抖 —— 往下抖会跌破服务端判重复点击的下限，这正是它当初被删掉的原因
+        // 抖动是双向的，但无论往哪边抖都不能跌破服务端判重复点击的下限
         const savedDyn = dynamicInterval;
-        dynamicInterval = 3000;
+        dynamicInterval = 7000;
+        let sawSlower = false, sawFaster = false;
         for (let i = 0; i < 200; i++) {
             const d = nextDelay();
-            eq(d >= 3000 && d <= 3000 * (1 + JITTER_RATIO) + 1, true, `抖动落在 +0~15% 内（${d}）`);
+            eq(d >= 7000 * (1 - JITTER_RATIO) - 1 && d <= 7000 * (1 + JITTER_RATIO) + 1, true, `抖动落在 ±15% 内（${d}）`);
+            if (d > 7000) sawSlower = true;
+            if (d < 7000) sawFaster = true;
         }
+        eq(sawSlower && sawFaster, true, '两个方向都抖得到');
+        // 间隔填到下限时，−15% 那半边必须被 MIN_INTERVAL 顶住
+        dynamicInterval = MIN_INTERVAL * 1000;
+        for (let i = 0; i < 200; i++) eq(nextDelay() >= MIN_INTERVAL * 1000, true, '抖动不跌破 3 秒下限');
         dynamicInterval = savedDyn;
 
         // 间隔下限：低于 MIN_INTERVAL 秒会被服务端判重复点击，输入多小都得抬回来
