@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.5.0
+// @version      2.6.0
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、到点截止、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
@@ -260,13 +260,24 @@
     }
 
     // ---------- 样式 ----------
+    // 「豆机」—— 面板是这台机器的控制头：焙豆棕黑机身、黄铜仪表、凹陷读数窗。
+    // 一条规则贯穿全局：凹陷 = 读数（余额窗、指标带），平面 = 可输入（控制格、按钮）。
+    // 换皮肤只改下面 #hlt-panel 那两段变量，DOM 结构不动。
     const PANEL_CSS = `
 #hlt-panel{
-    --p-bg:#fff; --p-card:#f4f5f7; --p-fg:#16181d; --p-muted:#8a9099; --p-line:#e9ebef;
-    --p-accent:#2f6feb; --p-accent-soft:rgba(47,111,235,.15); --p-accent-fg:#fff;
-    --p-danger:#d64550; --p-danger-soft:rgba(214,69,80,.09); --p-warn:#b57614;
-    --p-seg-on:#fff; --p-border:.5px solid #e2e5ea;
-    --p-shadow:0 2px 6px rgba(20,25,40,.05),0 10px 32px rgba(20,25,40,.09);
+    /* 三层要拉得开：card 贴着 bg（轻、可输入），well 明显更深（重、只读）。
+       三个色挨太近的话凹陷读不出来，整块会塌成一片米色。
+       浅色的强调色压到 #8a5d0c —— 更亮的黄铜在米底上撑不住 11px 小字的对比度 */
+    --p-bg:#faf7f1; --p-card:#eee7db; --p-well:#ddd4c4; --p-fg:#241c16; --p-muted:#625851;
+    --p-line:#d9cfbe; --p-track:#c9bba5;
+    --p-accent:#8a5d0c; --p-accent-soft:rgba(138,93,12,.14); --p-accent-fg:#fff;
+    --p-danger:#c4402c; --p-danger-soft:rgba(196,64,44,.10); --p-gain:#2f7d5e;
+    --p-seg-on:#fffdf9; --p-border:.5px solid #d8cec0;
+    /* 凹陷 = 内阴影 + 顶边高光。浅色高光是白，深色是极淡暖白，两套主题都读得出"嵌进去" */
+    --p-inset:inset 0 2px 5px rgba(72,50,22,.22),inset 0 1px 0 rgba(255,255,255,.5);
+    --p-lift:inset 0 1px 0 rgba(255,255,255,.28);
+    --p-shadow:0 2px 6px rgba(58,40,18,.07),0 12px 34px rgba(58,40,18,.14);
+    --p-mono:ui-monospace,"SF Mono","Cascadia Mono","Segoe UI Mono",Consolas,"DejaVu Sans Mono",monospace;
     position:fixed; top:20px; right:20px; width:320px; min-width:288px; max-width:460px;
     /* 详细层全开时面板可达 ~760px；没有这条上限，overflow:auto 永远不触发，
        底部操作按钮会被挤出视口够不着 */
@@ -275,14 +286,18 @@
     border:var(--p-border); border-radius:14px; box-shadow:var(--p-shadow);
     z-index:2147483000; resize:both; overflow:auto; color-scheme:light;
     font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    transition:box-shadow .3s,border-color .3s;
 }
 @media (prefers-color-scheme:dark){
     #hlt-panel{
-        --p-bg:#1c1e22; --p-card:#26292f; --p-fg:#eceef1; --p-muted:#9aa1ab; --p-line:#33373e;
-        --p-accent:#5b8dff; --p-accent-soft:rgba(91,141,255,.18); --p-accent-fg:#12141a;
-        --p-danger:#ff7b85; --p-danger-soft:rgba(255,123,133,.14); --p-warn:#e0b050;
-        --p-seg-on:#3a3f47; --p-border:.5px solid #383c44;
-        --p-shadow:0 2px 6px rgba(0,0,0,.3),0 12px 36px rgba(0,0,0,.4);
+        --p-bg:#211b17; --p-well:#15100d; --p-card:#2b2320; --p-fg:#f2ebe1; --p-muted:#9d9086;
+        --p-line:#382e28; --p-track:#31271f;
+        --p-accent:#d9a441; --p-accent-soft:rgba(217,164,65,.16); --p-accent-fg:#1a1310;
+        --p-danger:#f0745c; --p-danger-soft:rgba(240,116,92,.14); --p-gain:#5fb896;
+        --p-seg-on:#3a312b; --p-border:.5px solid #3c322b;
+        --p-inset:inset 0 2px 5px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.05);
+        --p-lift:inset 0 1px 0 rgba(255,255,255,.16);
+        --p-shadow:0 2px 6px rgba(0,0,0,.34),0 14px 40px rgba(0,0,0,.46);
         color-scheme:dark;   /* 让原生 date/checkbox 跟着变暗，否则日历图标是黑的 */
     }
 }
@@ -290,81 +305,126 @@
 /* 不要在这里设 background —— "#hlt-panel button" 特异性高于 "#hlt-run"，会盖掉按钮自己的底色 */
 #hlt-panel button{font-family:inherit;cursor:pointer;border:none;color:inherit}
 #hlt-panel input{font-family:inherit}
+/* 键盘焦点必须看得见。各控件的 outline:none 一律写成 :focus:not(:focus-visible)，
+   否则它们的特异性高于这条，键盘用户永远看不到焦点框 */
+#hlt-panel :focus-visible{outline:2px solid var(--p-accent);outline-offset:2px;border-radius:4px}
 
 #hlt-head{display:flex;align-items:center;justify-content:space-between;
     padding:10px 14px;border-bottom:1px solid var(--p-line);cursor:move;user-select:none}
-#hlt-head .t{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
+#hlt-head .t{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;letter-spacing:.06em}
 #hlt-dot{width:7px;height:7px;border-radius:50%;background:var(--p-muted);flex:none;transition:background .2s}
 #hlt-panel.is-running #hlt-dot{background:var(--p-accent);animation:hlt-pulse 2s ease-in-out infinite}
 #hlt-panel.has-error #hlt-dot{background:var(--p-danger);animation:none}
 @keyframes hlt-pulse{0%,100%{box-shadow:0 0 0 0 var(--p-accent-soft)}50%{box-shadow:0 0 0 4px var(--p-accent-soft)}}
-.hlt-ico{background:none;color:var(--p-muted);font-size:14px;line-height:1;padding:4px 7px;border-radius:6px}
-.hlt-ico:hover{background:var(--p-card);color:var(--p-fg)}
-.hlt-ico.is-on{background:var(--p-card);color:var(--p-fg)}
+/* grayscale —— 底部一排里 📷 🗑 是彩色 emoji，↺ ↓ ↑ ☰ 是单色字形，
+   混在一起像贴纸。抽成灰的收进同一套语气，hover 时才还原颜色 */
+.hlt-ico{background:none;color:var(--p-muted);font-size:14px;line-height:1;padding:4px 7px;border-radius:6px;
+    filter:grayscale(1);opacity:.72;transition:background .15s,color .15s,filter .15s,opacity .15s}
+.hlt-ico:hover{background:var(--p-card);color:var(--p-fg);filter:none;opacity:1}
+.hlt-ico.is-on{background:var(--p-card);color:var(--p-accent);filter:none;opacity:1}
 #hlt-body{padding:14px}
 
-/* hero */
+/* 读数窗 —— 面板唯一有厚度的地方，余额、进度环、扫描线都住在里面 */
+#hlt-well{position:relative;overflow:hidden;background:var(--p-well);border-radius:10px;
+    padding:11px 13px 13px;box-shadow:var(--p-inset)}
 #hlt-hero{display:flex;align-items:center;justify-content:space-between;gap:12px}
-.hlt-hl{font-size:11px;color:var(--p-muted);letter-spacing:.04em}
-#hlt-balance{cursor:pointer;font-size:27px;font-weight:600;line-height:1.15;letter-spacing:-.02em;
-    font-variant-numeric:tabular-nums;margin-top:2px}
-#hlt-hero-sub{font-size:11px;color:var(--p-muted);margin-top:3px}
-#hlt-max{color:var(--p-accent);font-weight:600;cursor:pointer;border-bottom:1px dashed var(--p-accent)}
+.hlt-hl{font-size:10px;color:var(--p-muted);letter-spacing:.06em}
+#hlt-balance{cursor:pointer;font-family:var(--p-mono);font-size:28px;font-weight:600;line-height:1.1;
+    letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:3px}
+#hlt-hero-sub{font-size:11px;color:var(--p-muted);margin-top:4px}
+/* 可点提示交给虚下划线，字保持本色 —— 黄铜在窗底色上撑不住 11px 的对比度，
+   而且这行是参考信息，本来也不该抢戏 */
+#hlt-max{color:var(--p-fg);font-weight:600;cursor:pointer;border-bottom:1px dashed var(--p-accent)}
 #hlt-ring{width:58px;height:58px;flex:none}
-#hlt-ring .bg{fill:none;stroke:var(--p-line);stroke-width:5}
+#hlt-ring .bg{fill:none;stroke:var(--p-track);stroke-width:5}
 #hlt-ring .fg{fill:none;stroke:var(--p-accent);stroke-width:5;stroke-linecap:round;
     transform:rotate(-90deg);transform-origin:32px 32px;transition:stroke-dashoffset .3s}
-#hlt-ring .n{fill:var(--p-fg);font-size:16px;font-weight:600;text-anchor:middle}
-#hlt-ring .d{fill:var(--p-muted);font-size:8px;text-anchor:middle}
+#hlt-ring .n{fill:var(--p-fg);font-family:var(--p-mono);font-size:15px;font-weight:600;text-anchor:middle}
+#hlt-ring .d{fill:var(--p-muted);font-family:var(--p-mono);font-size:8px;text-anchor:middle}
 
-#hlt-bar{height:3px;background:var(--p-line);border-radius:2px;overflow:hidden;margin:13px 0 5px}
-#hlt-bar i{display:block;height:100%;width:0;background:var(--p-accent);border-radius:2px;transition:width .3s}
-#hlt-barmeta{display:flex;justify-content:space-between;font-size:10px;color:var(--p-muted)}
+/* 签名元素：读数窗底边的黄铜扫描线，走满一条 = 一次抽奖间隔，抽一次归零。
+   动画时长由 armTick() 按本次真实 delay 写进 style，这里只负责跑。
+   不新增计时器，也不占额外高度（absolute 贴在窗内底边） */
+#hlt-tick{position:absolute;left:0;bottom:0;height:3px;width:0;pointer-events:none;
+    border-radius:0 2px 2px 0;opacity:.9;
+    background:linear-gradient(90deg,transparent,var(--p-accent))}
+@keyframes hlt-sweep{from{width:0}to{width:100%}}
+#hlt-panel:not(.is-running) #hlt-tick{animation:none!important;width:0}
 
-/* controls */
+/* 大奖：读数窗内发黄铜光 + 面板描金。中大奖是这脚本唯一值得庆祝的事件，只闪这一下 */
+@keyframes hlt-flash{
+    0%,100%{box-shadow:var(--p-inset)}
+    20%{box-shadow:var(--p-inset),inset 0 0 0 2px var(--p-accent),inset 0 0 26px var(--p-accent-soft)}
+    65%{box-shadow:var(--p-inset),inset 0 0 0 1px var(--p-accent-soft)}
+}
+#hlt-panel.jackpot-hit #hlt-well{animation:hlt-flash 1.4s ease-out}
+#hlt-panel.jackpot-hit{border-color:var(--p-accent);box-shadow:var(--p-shadow),0 0 0 1px var(--p-accent)}
+
+/* 本轮进度只由进度环表达 —— 原来还有一条 #hlt-bar 横条，环、条、文字三处说同一件事，
+   删掉横条后扫描线独占"窗底那条线"这个位置，看见它动就知道在跑 */
+#hlt-barmeta{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--p-muted);
+    margin-top:10px;font-variant-numeric:tabular-nums}
+#hlt-barmeta span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* controls —— 平面，跟凹陷的读数区分开：能改的和只能看的长得不一样 */
 #hlt-ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:13px 0 10px}
-#hlt-ctl label{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--p-muted);
-    background:var(--p-card);border-radius:8px;padding:6px 9px}
+#hlt-ctl label{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--p-muted);
+    letter-spacing:.06em;background:var(--p-card);border-radius:8px;padding:7px 10px}
 #hlt-ctl label>span{flex:none;white-space:nowrap}
 /* 模式选择器融进输入格，保留原生下拉箭头当作"可点"的提示 */
 #hlt-ctl select{flex:none;max-width:62px;background:none;border:none;color:var(--p-muted);
-    font-family:inherit;font-size:11px;padding:0;cursor:pointer}
-#hlt-ctl select:focus{outline:none}
+    font-family:inherit;font-size:10px;letter-spacing:.06em;padding:0;cursor:pointer}
+#hlt-ctl select:focus:not(:focus-visible){outline:none}
 #hlt-ctl select:disabled{opacity:.6;cursor:not-allowed}
 #hlt-ctl input{flex:1;width:100%;min-width:0;background:none;border:none;color:var(--p-fg);text-align:right;
-    font-size:13px;font-weight:600;padding:0;font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+    font-family:var(--p-mono);font-size:13px;font-weight:600;padding:0;
+    font-variant-numeric:tabular-nums;-moz-appearance:textfield}
 #hlt-ctl input::-webkit-outer-spin-button,#hlt-ctl input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
-#hlt-ctl input:focus{outline:none}
+#hlt-ctl input:focus:not(:focus-visible){outline:none}
 #hlt-ctl em{font-style:normal;font-size:10px;flex:none}
 #hlt-dl{grid-column:1/-1}
 #hlt-dl input{font-size:12px;font-weight:500}
-#hlt-run{width:100%;padding:9px;border-radius:8px;font-size:13px;font-weight:600;
-    background:var(--p-accent);color:var(--p-accent-fg);transition:background .15s}
-#hlt-run.is-stop{background:var(--p-danger-soft);color:var(--p-danger)}
-#hlt-run:disabled{background:var(--p-card);color:var(--p-muted);cursor:not-allowed}
+#hlt-run{width:100%;padding:10px;border-radius:8px;font-size:13px;font-weight:600;letter-spacing:.06em;
+    background:var(--p-accent);color:var(--p-accent-fg);box-shadow:var(--p-lift);
+    transition:filter .15s,background .15s,box-shadow .15s}
+#hlt-run:hover:not(:disabled){filter:brightness(1.08)}
+#hlt-run:active:not(:disabled){filter:brightness(.94);box-shadow:none}
+/* 运行中改成描边凹陷态：主行动已经发生了，按钮该退回背景里 */
+#hlt-run.is-stop{background:var(--p-danger-soft);color:var(--p-danger);
+    box-shadow:inset 0 0 0 1px var(--p-danger)}
+#hlt-run:disabled{background:var(--p-card);color:var(--p-muted);box-shadow:none;cursor:not-allowed}
 
 /* stats */
 #hlt-sec{border-top:1px solid var(--p-line);margin-top:14px;padding-top:12px}
 #hlt-sechead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 #hlt-seg{display:flex;background:var(--p-card);border-radius:8px;padding:2px}
-#hlt-seg button{background:none;color:var(--p-muted);font-size:11px;padding:3px 11px;border-radius:7px}
-#hlt-seg button.is-on{background:var(--p-seg-on);color:var(--p-fg);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.07)}
+#hlt-seg button{background:none;color:var(--p-muted);font-size:11px;padding:3px 11px;border-radius:7px;
+    transition:background .15s,color .15s}
+#hlt-seg button.is-on{background:var(--p-seg-on);color:var(--p-fg);font-weight:600;box-shadow:0 1px 2px rgba(58,40,18,.12)}
 #hlt-detail-btn{background:none;color:var(--p-accent);font-size:11px;padding:0}
-#hlt-metrics{display:grid;grid-template-columns:1fr 1fr;gap:7px}
-.hlt-m{background:var(--p-card);border-radius:8px;padding:8px 10px;min-width:0}
-.hlt-m .l{font-size:10px;color:var(--p-muted);letter-spacing:.03em}
-.hlt-m .v{font-size:16px;font-weight:600;margin-top:1px;font-variant-numeric:tabular-nums;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hlt-m .v small{font-size:10px;font-weight:400;color:var(--p-muted);margin-left:1px}
+/* 指标：一整条凹陷仪表带，2×2 用 hairline 十字分隔。四张独立灰卡太碎，
+   而且格子自带底色会盖住容器的 inset 阴影 —— 所以单元格不设 background，让阴影透上来 */
+#hlt-metrics{display:grid;grid-template-columns:1fr 1fr;background:var(--p-well);
+    border-radius:8px;overflow:hidden;box-shadow:var(--p-inset)}
+.hlt-m{padding:9px 11px;min-width:0;border-top:1px solid var(--p-line)}
+.hlt-m:nth-child(-n+2){border-top:none}
+.hlt-m:nth-child(2n){border-left:1px solid var(--p-line)}
+.hlt-m .l{font-size:10px;color:var(--p-muted);letter-spacing:.06em}
+.hlt-m .v{font-family:var(--p-mono);font-size:15px;font-weight:600;margin-top:2px;
+    font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 单位退回正文字体：等宽的"次""%"比数字还宽，会把值挤出格子 */
+.hlt-m .v small{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC",sans-serif;
+    font-size:10px;font-weight:400;color:var(--p-muted);margin-left:2px}
 .hlt-m .v.neg{color:var(--p-danger)}
+.hlt-m .v.pos{color:var(--p-gain)}
 
-/* 奖品统计：比指标卡轻一级 —— 无底色，纯两列文字，零值淡出 */
+/* 奖品统计：比指标带轻一级 —— 无底色，纯两列文字，零值淡出 */
 #hlt-prizes{display:grid;grid-template-columns:1fr 1fr;gap:0 12px;
     margin-top:11px;padding-top:10px;border-top:1px solid var(--p-line)}
 .hlt-pv{display:flex;align-items:baseline;justify-content:space-between;gap:6px;
     font-size:11px;padding:3px 0;min-width:0}
 .hlt-pv span{color:var(--p-muted);white-space:nowrap}
-.hlt-pv b{font-weight:600;font-variant-numeric:tabular-nums;
+.hlt-pv b{font-family:var(--p-mono);font-weight:600;font-variant-numeric:tabular-nums;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hlt-pv.zero b{color:var(--p-muted);font-weight:400}
 
@@ -390,32 +450,38 @@
 #hlt-panel.show-detail #hlt-detail{display:block}
 .hlt-pz{display:flex;align-items:center;gap:8px;margin-bottom:5px;font-size:10px}
 .hlt-pz .n{width:84px;flex:none;color:var(--p-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hlt-pz .b{flex:1;min-width:0;height:6px;background:var(--p-line);border-radius:3px;overflow:hidden}
-.hlt-pz .b i{display:block;height:100%;background:var(--p-accent);border-radius:3px;opacity:.75}
-.hlt-pz .c{width:26px;flex:none;text-align:right;font-variant-numeric:tabular-nums}
-.hlt-pz .p{width:44px;flex:none;text-align:right;font-variant-numeric:tabular-nums;color:var(--p-muted)}
-/* 大奖（VIP / 大额憨豆）金色一行，和分享图上的横幅同色 */
-.hlt-pz.hot .n,.hlt-pz.hot .c,.hlt-pz.hot .p{color:var(--p-warn);font-weight:600}
-.hlt-pz.hot .b i{background:var(--p-warn);opacity:1}
+.hlt-pz .b{flex:1;min-width:0;height:6px;background:var(--p-track);border-radius:3px;overflow:hidden}
+/* 普通奖品的条是中性灰 —— 黄铜留给真正值钱的那几行，强调色遍地就等于没有强调色 */
+.hlt-pz .b i{display:block;height:100%;background:var(--p-muted);border-radius:3px;opacity:.55}
+.hlt-pz .c{width:26px;flex:none;text-align:right;font-family:var(--p-mono);font-variant-numeric:tabular-nums}
+.hlt-pz .p{width:44px;flex:none;text-align:right;font-family:var(--p-mono);
+    font-variant-numeric:tabular-nums;color:var(--p-muted)}
+/* 大奖（VIP / 大额憨豆）黄铜一行，和分享图上的横幅同色 */
+.hlt-pz.hot .n,.hlt-pz.hot .c,.hlt-pz.hot .p{color:var(--p-accent);font-weight:600}
+.hlt-pz.hot .b i{background:var(--p-accent);opacity:1}
 
 #hlt-log{margin-top:12px;padding-top:10px;border-top:1px solid var(--p-line);display:none;
     max-height:132px;overflow-y:auto}
 #hlt-panel.show-log #hlt-log{display:block}
 .hlt-lg{font-size:10px;color:var(--p-muted);margin-bottom:3px;
-    font-family:ui-monospace,SFMono-Regular,Consolas,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.hlt-lg.ok{color:var(--p-accent)}
-.hlt-lg.warn{color:var(--p-warn)}
+    font-family:var(--p-mono);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hlt-lg.ok{color:var(--p-gain)}
+.hlt-lg.warn{color:var(--p-accent)}
 .hlt-lg.err{color:var(--p-danger)}
 
 #hlt-foot{display:flex;align-items:center;gap:2px;margin-top:12px;padding-top:10px;border-top:1px solid var(--p-line)}
 #hlt-foot .sp{flex:1}
 
 /* 折叠态 */
-#hlt-pill{display:none;align-items:center;gap:8px;padding:9px 14px;font-size:12px;
-    font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;cursor:pointer;user-select:none}
+#hlt-pill{display:none;align-items:center;gap:8px;padding:9px 14px;font-family:var(--p-mono);
+    font-size:12px;font-weight:600;white-space:nowrap;font-variant-numeric:tabular-nums;
+    cursor:pointer;user-select:none}
 #hlt-pill .sep{width:1px;height:11px;background:var(--p-line)}
+/* 灯的颜色交给 CSS，别写死在 JS 里 —— 换主题时只想改一处 */
+#hlt-dot-pill{width:7px;height:7px;border-radius:50%;background:var(--p-muted);flex:none;transition:box-shadow .2s}
+#hlt-dot-pill.on{background:var(--p-accent);box-shadow:0 0 0 3px var(--p-accent-soft)}
 #hlt-pill-profit{color:var(--p-danger)}
-#hlt-pill-profit.pos{color:var(--p-accent)}
+#hlt-pill-profit.pos{color:var(--p-gain)}
 #hlt-panel.folded{width:auto;min-width:0;resize:none;border-radius:999px}
 #hlt-panel.folded #hlt-head,#hlt-panel.folded #hlt-body{display:none}
 #hlt-panel.folded #hlt-pill{display:flex}
@@ -432,22 +498,30 @@
     #hlt-panel.folded{width:auto}
     .hlt-ico{padding:8px 11px;font-size:16px}       /* 指尖点得中 */
     #hlt-seg button{padding:6px 14px}
-    #hlt-run{padding:12px}
+    #hlt-run{padding:13px}
     #hlt-ctl input,#hlt-ctl select{font-size:16px}  /* <16px 会触发移动端输入自动放大 */
     #hlt-log{max-height:160px}
 }
 
+/* 动效一律可关。扫描线在 reduce 下停在 0 宽 —— 它是装饰，
+   真正的信息（间隔秒数）始终以文字写在 #hlt-eta 里 */
+@media (prefers-reduced-motion:reduce){
+    /* 要带上 #hlt-panel 自身 —— "* " 只覆盖后代，面板本体的 box-shadow 过渡会漏网 */
+    #hlt-panel,#hlt-panel *,#hlt-share-mask,#hlt-share-mask *{
+        animation:none!important;transition:none!important}
+}
+
 /* 分享弹层：面板自己 overflow:auto，全屏遮罩放里面会被裁掉，只能挂 body */
 #hlt-share-mask{position:fixed;inset:0;z-index:2147483100;display:flex;flex-direction:column;
-    align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(0,0,0,.62);
+    align-items:center;justify-content:center;gap:12px;padding:20px;background:rgba(24,17,11,.74);
     font:13px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
 #hlt-share-mask img{max-width:min(420px,88vw);max-height:70vh;border-radius:12px;
     box-shadow:0 16px 48px rgba(0,0,0,.5);display:block}
 #hlt-share-mask .btns{display:flex;gap:8px}
 #hlt-share-mask button{font:inherit;font-weight:600;cursor:pointer;border:none;border-radius:8px;
-    padding:9px 16px;background:#fff;color:#16181d}
-#hlt-share-mask button.k{background:#2f6feb;color:#fff}
-#hlt-share-mask .tip{color:rgba(255,255,255,.72);font-size:11px}
+    padding:9px 16px;background:#f5f2ec;color:#241c16}
+#hlt-share-mask button.k{background:#c08b2a;color:#1a1310}
+#hlt-share-mask .tip{color:rgba(245,242,236,.7);font-size:11px}
 `;
 
     const PANEL_HTML = `
@@ -456,21 +530,23 @@
     <button id="hlt-fold" class="hlt-ico" title="折叠">−</button>
 </div>
 <div id="hlt-body">
-    <div id="hlt-hero">
-        <div>
-            <div class="hlt-hl">憨豆余额</div>
-            <div id="hlt-balance" title="点击回服务端校准余额">—</div>
-            <div id="hlt-hero-sub">单次 <span id="hlt-cost">2,000</span> · 还能抽 <span id="hlt-max" title="点击填入次数">—</span> 次</div>
+    <div id="hlt-well">
+        <div id="hlt-hero">
+            <div>
+                <div class="hlt-hl">憨豆余额</div>
+                <div id="hlt-balance" title="点击回服务端校准余额">—</div>
+                <div id="hlt-hero-sub">单次 <span id="hlt-cost">2,000</span> · 还能抽 <span id="hlt-max" title="点击填入次数">—</span> 次</div>
+            </div>
+            <svg id="hlt-ring" viewBox="0 0 64 64" aria-hidden="true">
+                <circle cx="32" cy="32" r="26" class="bg"></circle>
+                <circle cx="32" cy="32" r="26" class="fg" stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(1)}" stroke-dashoffset="${RING_CIRCUMFERENCE.toFixed(1)}"></circle>
+                <text x="32" y="34" class="n" id="hlt-ring-n">0</text>
+                <text x="32" y="44" class="d" id="hlt-ring-d">/10</text>
+            </svg>
         </div>
-        <svg id="hlt-ring" viewBox="0 0 64 64" aria-hidden="true">
-            <circle cx="32" cy="32" r="26" class="bg"></circle>
-            <circle cx="32" cy="32" r="26" class="fg" stroke-dasharray="${RING_CIRCUMFERENCE.toFixed(1)}" stroke-dashoffset="${RING_CIRCUMFERENCE.toFixed(1)}"></circle>
-            <text x="32" y="34" class="n" id="hlt-ring-n">0</text>
-            <text x="32" y="44" class="d" id="hlt-ring-d">/10</text>
-        </svg>
+        <div id="hlt-barmeta"><span id="hlt-round">未开始</span><span id="hlt-eta">间隔 7s</span></div>
+        <i id="hlt-tick" aria-hidden="true"></i>
     </div>
-    <div id="hlt-bar"><i></i></div>
-    <div id="hlt-barmeta"><span id="hlt-round">未开始</span><span id="hlt-eta">间隔 7s</span></div>
 
     <div id="hlt-ctl">
         <label><span>间隔</span><input type="number" inputmode="numeric" id="hlt-interval" value="7" min="${MIN_INTERVAL}" max="300"><em>秒</em></label>
@@ -538,7 +614,7 @@
     </div>
 </div>
 <div id="hlt-pill" title="点击展开">
-    <i id="hlt-dot-pill" style="width:7px;height:7px;border-radius:50%;background:var(--p-muted);flex:none"></i>
+    <i id="hlt-dot-pill"></i>
     <span id="hlt-pill-progress">已停止</span>
     <span class="sep"></span>
     <span id="hlt-pill-profit">—</span>
@@ -556,13 +632,12 @@
 
         el.panel = panel;
         for (const id of ['head', 'dot', 'dot-pill', 'fold', 'balance', 'cost', 'max', 'ring-n', 'ring-d',
-            'bar', 'round', 'eta', 'interval', 'stop-mode', 'stop-value', 'stop-unit', 'deadline', 'run', 'seg', 'detail-btn', 'detail',
+            'tick', 'round', 'eta', 'interval', 'stop-mode', 'stop-value', 'stop-unit', 'deadline', 'run', 'seg', 'detail-btn', 'detail',
             'm-count', 'm-cost', 'm-profit', 'm-rate', 'prizes', 'vip-on', 'vip-date', 'log', 'log-btn', 'reset', 'export', 'clear', 'share',
             'pill', 'pill-progress', 'pill-profit', 'import', 'file', 'mail-auto', 'mail-purge']) {
             el[id] = panel.querySelector('#hlt-' + id);
         }
         el.ringFg = panel.querySelector('#hlt-ring .fg');
-        el.barFill = panel.querySelector('#hlt-bar i');
     }
 
     // ---------- 数值 ----------
@@ -795,6 +870,7 @@
             const label = prizeLabel(prize, prizeText);
             const at = Date.now();
             for (const m of [currentStats.jackpotAt, totalStats.totalJackpotAt]) (m[label] || (m[label] = [])).push(at);
+            flashJackpot();
         }
 
         currentStats.prizeStats[prizeText] = (currentStats.prizeStats[prizeText] || 0) + 1;
@@ -829,19 +905,22 @@
         const profit = d.beansWon - d.cost;
         el['m-profit'].textContent = d.lotteryCount > 0 ? fmtSigned(profit) : '—';
         el['m-profit'].classList.toggle('neg', d.lotteryCount > 0 && profit < 0);
+        el['m-profit'].classList.toggle('pos', d.lotteryCount > 0 && profit > 0);
 
-        setMetric(el['m-rate'], d.cost > 0 ? (profit / d.cost * 100).toFixed(1) : null, '%', d.cost > 0 && profit < 0);
+        setMetric(el['m-rate'], d.cost > 0 ? (profit / d.cost * 100).toFixed(1) : null, '%',
+            d.cost > 0 && profit < 0, d.cost > 0 && profit > 0);
 
         updatePrizeList(d);
         updatePill();
     }
 
-    function setMetric(node, value, unit, negative) {
+    function setMetric(node, value, unit, negative, positive) {
         node.innerHTML = '';
-        if (value === null) { node.textContent = '—'; node.classList.remove('neg'); return; }
+        if (value === null) { node.textContent = '—'; node.classList.remove('neg', 'pos'); return; }
         // toFixed 产生 ASCII '-'，与 fmtSigned 的 U+2212 混用会让两张卡的数字对不齐
         node.append(String(value).replace('-', '−'), Object.assign(document.createElement('small'), { textContent: unit }));
         node.classList.toggle('neg', !!negative);
+        node.classList.toggle('pos', !!positive);
     }
 
     // 按简名聚合：同一奖品的不同文案（"魔力 1000" / "恭喜获得 1000 憨豆"）要并成一行，
@@ -909,7 +988,6 @@
         const limited = stopMode === 'count';
         const ratio = limited ? Math.min(1, done / stopValue) : 0;
 
-        el.barFill.style.width = ratio * 100 + '%';
         el.ringFg.setAttribute('stroke-dashoffset', (RING_CIRCUMFERENCE * (1 - ratio)).toFixed(1));
         el['ring-n'].textContent = done;
         el['ring-d'].textContent = limited ? '/' + stopValue : '∞';
@@ -922,11 +1000,30 @@
         updatePill();
     }
 
+    // 扫描线：读数窗底边那条黄铜进度，走满 = 下一次抽奖。
+    // 时长就是本次真实的等待，所以看着它走完就知道还剩多久，不用去读 ETA 那行小字。
+    // ponytail: 不开计时器，重启动画靠 reflow 一次 —— 少了 offsetWidth 那步动画不会重放
+    function armTick(ms) {
+        const t = el.tick;
+        t.style.animation = 'none';
+        void t.offsetWidth;
+        t.style.animation = `hlt-sweep ${ms}ms linear`;
+    }
+
+    // 大奖只闪这一下。1400 与 CSS 里 hlt-flash 的时长一致，改一处要改两处
+    function flashJackpot() {
+        el.panel.classList.remove('jackpot-hit');
+        void el.panel.offsetWidth;
+        el.panel.classList.add('jackpot-hit');
+        clearTimeout(flashJackpot.t);
+        flashJackpot.t = setTimeout(() => el.panel.classList.remove('jackpot-hit'), 1400);
+    }
+
     function updatePill() {
         const done = Math.max(0, currentStats.lotteryCount - roundStartCount);
         el['pill-progress'].textContent = !running ? '已停止'
             : stopMode === 'count' ? `${done}/${stopValue}` : `${done} 次`;
-        el['dot-pill'].style.background = running ? 'var(--p-accent)' : 'var(--p-muted)';
+        el['dot-pill'].classList.toggle('on', running);
         const profit = currentStats.beansWon - currentStats.cost;
         el['pill-profit'].textContent = currentStats.lotteryCount ? fmtCompact(profit) : '—';
         el['pill-profit'].classList.toggle('pos', profit > 0);
@@ -1062,7 +1159,9 @@
         while (running) {
             await performSingleLottery();
             if (!running) break;
-            await new Promise(r => { lotteryTimer = setTimeout(r, waitDelay()); });
+            const delay = waitDelay();
+            armTick(delay);
+            await new Promise(r => { lotteryTimer = setTimeout(r, delay); });
         }
     }
 
@@ -1176,15 +1275,17 @@
     // ponytail: 手搓 canvas，不引 html2canvas —— @grant none 下外链库随时可能被站点 CSP 挡，
     // 而且直接拍面板会把按钮、输入框、日志一起拍进去，拿去群里发不好看。
     function buildShareCanvas() {
+        // 色值和 PANEL_CSS 的令牌一一对应 —— 发到群里的图和面板必须是同一套识别
         const dark = matchMedia('(prefers-color-scheme:dark)').matches;
         const C = dark
-            ? { bg: '#1c1e22', card: '#26292f', fg: '#eceef1', muted: '#9aa1ab', line: '#33373e',
-                up: '#4ec97f', down: '#ff7b85', accent: '#5b8dff', track: '#33373e' }
-            : { bg: '#ffffff', card: '#f4f5f7', fg: '#16181d', muted: '#8a9099', line: '#e9ebef',
-                up: '#1f9d55', down: '#d64550', accent: '#2f6feb', track: '#e4e7ec' };
+            ? { bg: '#211b17', card: '#15100d', fg: '#f2ebe1', muted: '#9d9086', line: '#382e28',
+                up: '#5fb896', down: '#f0745c', accent: '#d9a441', track: '#31271f', barDim: '#6b6055' }
+            : { bg: '#faf7f1', card: '#ddd4c4', fg: '#241c16', muted: '#625851', line: '#d9cfbe',
+                up: '#2f7d5e', down: '#c4402c', accent: '#8a5d0c', track: '#c9bba5', barDim: '#9e9078' };
 
-        const gold = dark ? '#e0b050' : '#b57614';
-        const goldSoft = dark ? 'rgba(224,176,80,.14)' : 'rgba(181,118,20,.10)';
+        // 大奖横幅就是强调色本身，不再另开一个金色系
+        const gold = C.accent;
+        const goldSoft = dark ? 'rgba(217,164,65,.16)' : 'rgba(138,93,12,.14)';
 
         const d = viewData();
         const all = groupPrizes(d);
@@ -1232,7 +1333,9 @@
         text('HHCLUB 自动抽奖 · PLUS', P, y, F(600, 15), C.fg);
         text(new Date().toLocaleDateString('zh-CN'), W - P, y, F(400, 11), C.muted, 'right');
         y += 14;
+        // 黄铜镶条：左端一小段实色 + 其余细线，比一条通长线更像仪表铭牌
         c.fillStyle = C.line; c.fillRect(P, y, W - P * 2, 1);
+        c.fillStyle = C.accent; c.fillRect(P, y, 46, 2);
 
         // 主视觉给盈亏
         const profit = d.beansWon - d.cost;
@@ -1295,7 +1398,10 @@
                 text(String(count), P + 180, y + 16, F(400, 12), hot ? gold : C.muted, 'right');
                 c.fillStyle = C.track;
                 c.beginPath(); c.roundRect(barX, y + 8, barW, 6, 3); c.fill();
-                c.fillStyle = hot ? gold : C.accent;
+                // 普通奖品用中性灰，黄铜只留给大奖 —— 和面板里 .hlt-pz 的规则一致。
+                // 这里用 barDim 而不是 muted：面板那条靠 opacity:.55 压住，canvas 没有 opacity，
+                // 直接拿 muted 画出来会比大奖那条还重，主次就反了
+                c.fillStyle = hot ? gold : C.barDim;
                 // 至少 3px：千分之几的奖品也要看得见一条，不然那行像是没中过
                 c.beginPath(); c.roundRect(barX, y + 8, Math.max(3, barW * ratio), 6, 3); c.fill();
                 text((ratio * 100).toFixed(2) + '%', W - P, y + 16, F(400, 11), hot ? gold : C.muted, 'right');
