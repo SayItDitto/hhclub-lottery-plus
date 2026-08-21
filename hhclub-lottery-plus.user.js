@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.3.2
-// @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
+// @version      2.4.0
+// @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、到点截止、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
 // @grant        none
@@ -104,6 +104,7 @@
     let roundStartCount = 0;
     let stopMode = 'count';   // count | balance
     let stopValue = 10;
+    let deadline = null;   // 截止时间戳（ms），null = 不设
     let viewMode = 'current';
 
     let liveBalance = null;   // 本地记账余额
@@ -209,6 +210,7 @@
                 folded,
                 // 顺手存进同一份布局里 —— 天天用的几个值，每次刷新回默认很烦
                 interval: el.interval.value, stopMode: el['stop-mode'].value, stopValue: el['stop-value'].value,
+                deadline: el.deadline.value,
                 mailAuto
             }));
         } catch (_) { /* 隐私模式下 localStorage 可能不可写 */ }
@@ -222,6 +224,7 @@
             if (s.interval) el.interval.value = s.interval;
             if (s.stopMode) el['stop-mode'].value = s.stopMode;
             if (s.stopValue) el['stop-value'].value = s.stopValue;
+            if (s.deadline) el.deadline.value = s.deadline;
             mailAuto = !!s.mailAuto;
             el['mail-auto'].checked = mailAuto;
             if (s.left) { p.style.left = s.left; p.style.right = 'auto'; }
@@ -312,6 +315,8 @@
 #hlt-ctl input::-webkit-outer-spin-button,#hlt-ctl input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 #hlt-ctl input:focus{outline:none}
 #hlt-ctl em{font-style:normal;font-size:10px;flex:none}
+#hlt-dl{grid-column:1/-1}
+#hlt-dl input{font-size:12px;font-weight:500}
 #hlt-run{width:100%;padding:9px;border-radius:8px;font-size:13px;font-weight:600;
     background:var(--p-accent);color:var(--p-accent-fg);transition:background .15s}
 #hlt-run.is-stop{background:var(--p-danger-soft);color:var(--p-danger)}
@@ -455,6 +460,9 @@
             </select>
             <input type="number" inputmode="numeric" id="hlt-stop-value" value="10"><em id="hlt-stop-unit">次</em>
         </label>
+        <label id="hlt-dl" title="到这个时间无条件停止，留空表示不设">
+            <span>截止</span><input type="datetime-local" id="hlt-deadline">
+        </label>
     </div>
     <button id="hlt-run">开始抽奖</button>
 
@@ -527,7 +535,7 @@
 
         el.panel = panel;
         for (const id of ['head', 'dot', 'dot-pill', 'fold', 'balance', 'cost', 'max', 'ring-n', 'ring-d',
-            'bar', 'round', 'eta', 'interval', 'stop-mode', 'stop-value', 'stop-unit', 'run', 'seg', 'detail-btn', 'detail',
+            'bar', 'round', 'eta', 'interval', 'stop-mode', 'stop-value', 'stop-unit', 'deadline', 'run', 'seg', 'detail-btn', 'detail',
             'm-count', 'm-cost', 'm-profit', 'm-rate', 'prizes', 'vip-on', 'vip-date', 'log', 'log-btn', 'reset', 'export', 'clear', 'share',
             'pill', 'pill-progress', 'pill-profit', 'import', 'file', 'mail-auto', 'mail-purge']) {
             el[id] = panel.querySelector('#hlt-' + id);
@@ -914,6 +922,8 @@
 
     // 返回停止原因，null 表示继续。纯函数，__hltSelfTest() 会直接测它
     function shouldStop(mode, value, ctx) {
+        // 最硬的约束：到点谁也别抽了，和模式、次数、余额都无关
+        if (ctx.deadline && ctx.now >= ctx.deadline) return `已到设定的结束时间 ${fmtDeadline(ctx.deadline)}`;
         // 硬约束：余额不够抽一次，任何模式都得停，否则只会去发必然失败的请求
         if (ctx.balance < ctx.singleCost) {
             return `余额 ${fmt(ctx.balance)} 不足单次消耗 ${fmt(ctx.singleCost)}`;
@@ -928,7 +938,9 @@
     const stopCheckContext = () => ({
         done: Math.max(0, currentStats.lotteryCount - roundStartCount),
         balance: liveBalance ?? 0,
-        singleCost
+        singleCost,
+        deadline,
+        now: Date.now()
     });
 
     function bumpErrors(reason) {
@@ -1019,7 +1031,7 @@
         while (running) {
             await performSingleLottery();
             if (!running) break;
-            await new Promise(r => { lotteryTimer = setTimeout(r, nextDelay()); });
+            await new Promise(r => { lotteryTimer = setTimeout(r, waitDelay()); });
         }
     }
 
@@ -1027,6 +1039,21 @@
     // 但双向抖会把填 3 秒的人晃到 2.55 秒，踩中重复点击判定。所以只往上抖 0~15%，
     // 有噪声，又永远不低于用户填的值
     const nextDelay = () => Math.round(dynamicInterval * (1 + Math.random() * JITTER_RATIO));
+
+    // 等待期间会跨过截止时间的话就提前醒来，免得面板挂着"运行中"空等一个间隔
+    const waitDelay = () => {
+        const d = nextDelay();
+        return deadline ? Math.min(d, Math.max(0, deadline - Date.now())) : d;
+    };
+
+    // datetime-local 的 "YYYY-MM-DDTHH:mm" 按浏览器本地时区解析，精度到分钟；空值 = 不设
+    const readDeadline = () => {
+        const t = el.deadline.value ? new Date(el.deadline.value).getTime() : NaN;
+        return isNaN(t) ? null : t;
+    };
+
+    const fmtDeadline = (t) => new Date(t).toLocaleString('zh-CN',
+        { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 
     // 下限 3 秒：再快会被服务端判成重复点击
     const readInterval = () =>
@@ -1058,6 +1085,10 @@
     function startLottery() {
         if (running) return;
         readStopValue();
+        deadline = readDeadline();
+        if (deadline !== null && deadline <= Date.now()) {
+            return addLog('设定的结束时间已过，请改个时间或清空后再开始', 'warning');
+        }
         dynamicInterval = readInterval();
         el.interval.value = dynamicInterval / 1000;   // 回写被 clamp 的值
         consecutiveErrors = 0;
@@ -1069,10 +1100,11 @@
         el.panel.classList.remove('has-error');
         el.run.textContent = '停止抽奖';
         el.run.classList.add('is-stop');
-        el.interval.disabled = el['stop-value'].disabled = el['stop-mode'].disabled = true;
+        el.interval.disabled = el['stop-value'].disabled = el['stop-mode'].disabled = el.deadline.disabled = true;
         updateProgress();
 
-        addLog(`开始抽奖，间隔 ${dynamicInterval / 1000} 秒，${stopMode === 'count' ? `本轮 ${stopValue} 次` : ruleText()}`, 'info');
+        addLog(`开始抽奖，间隔 ${dynamicInterval / 1000} 秒，${stopMode === 'count' ? `本轮 ${stopValue} 次` : ruleText()}`
+            + (deadline ? ` · ${fmtDeadline(deadline)} 截止` : ''), 'info');
         loop();
     }
 
@@ -1083,7 +1115,7 @@
 
         el.panel.classList.remove('is-running');
         el.run.classList.remove('is-stop');
-        el.interval.disabled = el['stop-value'].disabled = el['stop-mode'].disabled = false;
+        el.interval.disabled = el['stop-value'].disabled = el['stop-mode'].disabled = el.deadline.disabled = false;
         updateBalanceDisplay();   // 内部会把按钮恢复成"开始抽奖"或"余额不足"
         updateProgress();
         addLog('抽奖已停止', 'info');
@@ -1580,6 +1612,7 @@
             saveLayout();
         });
         el['stop-value'].addEventListener('change', () => { applyStopMode(); saveLayout(); });
+        el.deadline.addEventListener('change', saveLayout);
         el.balance.addEventListener('click', () => calibrateBalance(false));
         el['mail-auto'].addEventListener('change', () => {
             mailAuto = el['mail-auto'].checked;
@@ -1702,7 +1735,7 @@
         eq(jp.filter(([, g]) => isJackpot(g)).map(([l]) => l).sort().join('|'), 'VIP 7天|憨豆 780000', '只命中 VIP 与大额憨豆');
 
         // 停止条件
-        const ctx = (o) => ({ done: 0, balance: 100000, singleCost: 2000, ...o });
+        const ctx = (o) => ({ done: 0, balance: 100000, singleCost: 2000, deadline: null, now: Date.now(), ...o });
         eq(shouldStop('count', 10, ctx({ done: 9 })), null, 'count 未达标继续');
         eq(!!shouldStop('count', 10, ctx({ done: 10 })), true, 'count 达标即停');
         eq(shouldStop('balance', 2000, ctx({ balance: 2000 })), null, '余额刚好够抽一次');
@@ -1712,6 +1745,18 @@
         // 硬约束：余额不够单次消耗，次数模式也得停，否则会去发必然失败的请求
         eq(!!shouldStop('count', 999, ctx({ balance: 1500 })), true, '次数模式受余额兜底');
         eq(shouldStop('count', 999, ctx({ balance: 2000 })), null, '刚好够抽就继续');
+        // 截止时间压过一切：次数没抽完、余额也够，到点照样停
+        eq(shouldStop('count', 10, ctx({ deadline: Date.now() + 60000 })), null, '没到截止时间继续');
+        eq(!!shouldStop('count', 10, ctx({ deadline: Date.now() - 1 })), true, '过了截止时间即停');
+        eq(!!shouldStop('balance', 2000, ctx({ deadline: Date.now() })), true, '余额模式同样受截止时间约束');
+
+        const savedDl = el.deadline.value;
+        el.deadline.value = '2099-01-02T03:04';
+        const dl = new Date(readDeadline());
+        eq(dl.getFullYear() === 2099 && dl.getHours() === 3 && dl.getMinutes() === 4, true, '按本地时区解析到分钟');
+        el.deadline.value = '';
+        eq(readDeadline(), null, '留空表示不设截止');
+        el.deadline.value = savedDl;
 
         // 站内信：删信不可逆，白名单必须只命中抽奖通知
         const html = (s) => new DOMParser().parseFromString(s, 'text/html');
