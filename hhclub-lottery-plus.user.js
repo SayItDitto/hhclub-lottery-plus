@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         HHCLUB 自动抽奖 · PLUS
 // @namespace    hhclub-lottery-plus
-// @version      2.6.0
+// @version      2.6.1
 // @description  hhanclub 自动抽奖二次开发版：悬浮控制面板、余额与单抽价自动校准、按次数/按余额双停止条件、到点截止、限流自适应退避、VIP 等级自动识别、抽奖站内信清理、盈亏与奖品分布统计、数据导入导出，一键生成战绩图分享，移动端可用。
 // @author       Abu
 // @match        https://hhanclub.net/lucky.php*
+// @match        https://hhan.club/lucky.php*
 // @grant        none
 // @icon         https://img.remit.ee/api/file/BQACAgUAAyEGAASHRsPbAAKEE2ie35c8Z7uFMM3o7kGs8JLlxdoAA-EZAAKUwPlULub89nlMf6Y2BA.ico
 // @run-at       document-idle
@@ -33,8 +34,8 @@
 (function () {
     'use strict';
 
-    const LOTTERY_PAGE = 'https://hhanclub.net/lucky.php';
-    const LOTTERY_API = 'https://hhanclub.net/plugin/lucky-draw';
+    const LOTTERY_PAGE = '/lucky.php';
+    const LOTTERY_API = '/plugin/lucky-draw';
     const STORAGE_KEY = 'hhanclub_lottery_stats';
     const LAYOUT_KEY = 'hhanclub_lottery_layout';
 
@@ -48,7 +49,7 @@
     const CALIBRATE_EVERY = 25;      // 每多少抽回服务端校准一次余额
 
     // ---------- 站内信清理 ----------
-    const MAILBOX_PAGE = 'https://hhanclub.net/messages.php';
+    const MAILBOX_PAGE = '/messages.php';
     // 白名单式匹配：只有主题里带这几个字的才删。收件箱里还混着「种子被删除」
     // 「憨豆 改变」这类真要看的信，宁可漏删也绝不能误删。
     const MAIL_KEYWORD = '幸运大转盘';
@@ -64,8 +65,8 @@
     // 官方规则：已是 VIP 或以上等级时中到 VIP，改为奖励憨豆。
     // 金额站点明文印在抽奖页规则里，读不到才用这个兜底 —— 写死的话站点一改就记错账
     const VIP_BONUS_FALLBACK = 1000000;
-    // 分享图上单独拎出来炫的「大奖」：VIP，以及大额憨豆（780,000 那档）。
-    // ponytail: 写阈值不写 780000 —— 站点调过奖池数字，写死会漏，十万以上就够稀有了
+    // 分享图上单独拎出来炫的「大奖」：VIP，以及大额憨豆。
+    // 写阈值不写 780000 —— 站点调过奖池数字，写死会漏，十万以上就够稀有了
     const JACKPOT_MIN_BEANS = 100000;
     const VIP_KEY = 'hhanclub_lottery_hasvip';
     const VIP_EXP_KEY = 'hhanclub_lottery_vipexp';
@@ -642,7 +643,7 @@
 
     // ---------- 数值 ----------
     const parseNum = (text) => {
-        const n = parseFloat(String(text).replace(/[^\d.]/g, '')); // 去掉千分位逗号
+        const n = parseFloat(String(text).replace(/[^\d.]/g, '')); // 去掉千分位逗号、单位（GB）等非数字字符
         return isNaN(n) ? null : n;
     };
 
@@ -686,7 +687,7 @@
 
     const vipBonus = () => vipSwapBeans || VIP_BONUS_FALLBACK;
 
-    // ponytail: 挂机几百抽期间站点可能调价，.use-bean 是静态的读不到新价。
+    // 挂机几百抽期间站点可能调价，.use-bean 是静态的读不到新价。
     // 用旧价算停止条件会守不住保留线，所以校准时顺手换掉。
     function adoptSingleCost(cost) {
         if (!(cost > 0) || Math.round(cost) === singleCost) return;
@@ -699,7 +700,7 @@
         addLog(`站点把单次消耗从 ${fmt(before)} 调成了 ${fmt(singleCost)} 憨豆`, 'warning');
     }
 
-    // ponytail: 本地记账会漂 —— 做种收益、别人赠送、别的标签页花豆，脚本都看不见。
+    // 本地记账会漂 —— 做种收益、别人赠送、别的标签页花豆，脚本都看不见。
     // 每 CALIBRATE_EVERY 抽拉一次 lucky.php 拿权威余额，顺手刷新单抽价和 VIP 折算额。
     async function calibrateBalance(quiet) {
         if (calibrating) return false;
@@ -738,7 +739,7 @@
         }
     }
 
-    // ponytail: 抽奖走 AJAX，页面不会更新 .bean-number，所以本地记账。
+    // 抽奖走 AJAX，页面不会更新 .bean-number，所以本地记账。
     // DOM 值一旦自己变了（刷新/站点更新）就以 DOM 为准重新对齐。
     function syncBalance() {
         const node = document.querySelector('.bean-number');
@@ -1002,7 +1003,7 @@
 
     // 扫描线：读数窗底边那条黄铜进度，走满 = 下一次抽奖。
     // 时长就是本次真实的等待，所以看着它走完就知道还剩多久，不用去读 ETA 那行小字。
-    // ponytail: 不开计时器，重启动画靠 reflow 一次 —— 少了 offsetWidth 那步动画不会重放
+    // 不开计时器，重启动画靠 reflow 一次 —— 少了 offsetWidth 那步动画不会重放
     function armTick(ms) {
         const t = el.tick;
         t.style.animation = 'none';
@@ -1155,7 +1156,7 @@
     }
 
     async function loop() {
-        // ponytail: 递归 setTimeout 而非 setInterval —— 保证同一时刻只有一个请求在飞
+        // 递归 setTimeout 而非 setInterval —— 保证同一时刻只有一个请求在飞
         while (running) {
             await performSingleLottery();
             if (!running) break;
@@ -1167,7 +1168,7 @@
 
     // ±15% 双向抖动：固定 7.000s 一发的节奏在服务端日志里方差为零，一眼是机器，
     // 有快有慢才像人手点。
-    // ponytail: 下限必须是 MIN_INTERVAL，不能是随手写的小数 —— 填 3 秒时 −15% 就是 2.55 秒，
+    // 下限必须是 MIN_INTERVAL，不能是随手写的小数 —— 填 3 秒时 −15% 就是 2.55 秒，
     // 正好踩中服务端的重复点击判定，这个坑踩过一次了
     const nextDelay = () => Math.max(MIN_INTERVAL * 1000,
         Math.round(dynamicInterval * (1 + (Math.random() * 2 - 1) * JITTER_RATIO)));
@@ -1272,7 +1273,7 @@
     }
 
     // ---------- 战绩分享图 ----------
-    // ponytail: 手搓 canvas，不引 html2canvas —— @grant none 下外链库随时可能被站点 CSP 挡，
+    // 手搓 canvas，不引 html2canvas —— @grant none 下外链库随时可能被站点 CSP 挡，
     // 而且直接拍面板会把按钮、输入框、日志一起拍进去，拿去群里发不好看。
     function buildShareCanvas() {
         // 色值和 PANEL_CSS 的令牌一一对应 —— 发到群里的图和面板必须是同一套识别
@@ -1482,7 +1483,7 @@
         return withDefaults(t);   // 补齐旧版本缺的字段，否则 undefined + n = NaN
     }
 
-    // ponytail: 逐字段相加。抽奖记录没有 id，去重做不了 —— 同一份文件导入两次就是翻倍，
+    // 逐字段相加。抽奖记录没有 id，去重做不了 —— 同一份文件导入两次就是翻倍，
     // 所以确认框里把"合并后共 N 次"摆出来，让用户自己看得出重复
     function mergeTotals(a, b) {
         const out = { ...a };
@@ -1675,7 +1676,7 @@
         p.style.top = clamp(r.top, 0, Math.max(0, innerHeight - 40)) + 'px';
     }
 
-    // ponytail: Pointer Events 一套覆盖鼠标与触摸，桌面 Chromium/Firefox 与移动 Edge 都原生支持。
+    // Pointer Events 一套覆盖鼠标与触摸，桌面 Chromium/Firefox 与移动 Edge 都原生支持。
     // setPointerCapture 让 move/up 始终回到同一元素，手指划出面板也不掉事件
     const DRAG_SLOP = 4;   // px，手指按胶囊时总会抖两下，低于此值仍算"点击"
 
@@ -1836,7 +1837,7 @@
         updateProgress();
         setInterval(() => { if (!running) updateBalanceDisplay(); }, 10000);
 
-        addLog('v2.2.1 已就绪', 'success');
+        addLog('v2.6.1 已就绪', 'success');
 
         // 等级查得到就以站点为准，查不到（改版/断网）保留手动标记
         detectVipOrAbove().then(v => {
@@ -1847,7 +1848,7 @@
         });
     }
 
-    // ponytail: 唯一自检 —— 控制台执行 __hltSelfTest() 验证解析与格式化
+    // 唯一自检 —— 控制台执行 __hltSelfTest() 验证解析与格式化
     window.__hltSelfTest = function () {
         const eq = (a, b, label) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${label}: ${JSON.stringify(a)} != ${JSON.stringify(b)}`); };
         eq(parsePrizeText('恭喜获得 1000 憨豆').value, 1000, 'beans');
